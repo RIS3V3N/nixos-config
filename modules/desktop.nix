@@ -20,6 +20,42 @@
     mkdir -p "$HOME/.local/share/dolphin/viewproperties/global"
   '';
 
+  # Keep existing choices when retiring Home Manager's read-only MIME links.
+  home.activation.writableMimeApps =
+    lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ]
+      ''
+        run ${pkgs.bash}/bin/bash -c '
+          set -euo pipefail
+          for mime_file in "$@"; do
+            if [[ -L "$mime_file" && "$(readlink "$mime_file")" == /nix/store/* ]]; then
+              temporary=$(mktemp "$mime_file.XXXXXX")
+              install -m600 "$mime_file" "$temporary"
+              mv -T "$temporary" "$mime_file"
+            fi
+          done
+        ' -- ${lib.escapeShellArg "${config.xdg.configHome}/mimeapps.list"} \
+          ${lib.escapeShellArg "${config.xdg.dataHome}/applications/mimeapps.list"}
+      '';
+
+  # KDE indexes applications only through an XDG menu. Without Plasma there is
+  # none, so Dolphin cannot resolve any default app and "Open With" creates a
+  # throwaway brave-N.desktop on every remembered choice.
+  xdg.configFile."menus/applications.menu".text = ''
+    <!DOCTYPE Menu PUBLIC "-//freedesktop//DTD Menu 1.0//EN"
+     "http://www.freedesktop.org/standards/menu-spec/1.0/menu.dtd">
+    <Menu>
+      <Name>Applications</Name>
+      <DefaultAppDirs/>
+      <DefaultDirectoryDirs/>
+      <DefaultMergeDirs/>
+      <Include><All/></Include>
+    </Menu>
+  '';
+
+  home.activation.dolphinMimeCache = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    run ${pkgs.kdePackages.kservice}/bin/kbuildsycoca6 --noincremental
+  '';
+
   home.packages = with pkgs; [
     # Wayland / display
     waybar
@@ -55,6 +91,7 @@
     kdePackages.dolphin
     kdePackages.ark
     kdePackages.kio-extras
+    kdePackages.kservice # kbuildsycoca6: refresh Dolphin's application/MIME cache
     kdePackages.gwenview # image viewer
     networkmanagerapplet # nm-applet: NM secrets agent + SSO auth dialog
     remmina
@@ -231,8 +268,43 @@
 
   xdg.mimeApps = {
     enable = true;
+    # Use each installed application's advertised formats, not an extension whitelist.
+    defaultApplicationPackages = with pkgs; [
+      kdePackages.dolphin
+      kdePackages.gwenview
+      kdePackages.ark
+      vlc
+      blender
+      config.programs.brave.package
+    ];
     defaultApplications = {
       "inode/directory" = [ "org.kde.dolphin.desktop" ];
+      "application/pdf" = [ "brave-browser.desktop" ];
+      "text/html" = [ "brave-browser.desktop" ];
+      "application/xhtml+xml" = [ "brave-browser.desktop" ];
+      "x-scheme-handler/http" = [ "brave-browser.desktop" ];
+      "x-scheme-handler/https" = [ "brave-browser.desktop" ];
+      "x-scheme-handler/vscode" = [ "code-url-handler.desktop" ];
+      # Source and structured text are edited, rather than opened in the browser.
+      "text/plain" = [ "code.desktop" ];
+      "text/markdown" = [ "code.desktop" ];
+      "text/csv" = [ "code.desktop" ];
+      "text/tab-separated-values" = [ "code.desktop" ];
+      "text/x-log" = [ "code.desktop" ];
+      "text/x-nix" = [ "code.desktop" ];
+      "text/x-python" = [ "code.desktop" ];
+      "text/x-shellscript" = [ "code.desktop" ];
+      "application/x-shellscript" = [ "code.desktop" ];
+      "application/json" = [ "code.desktop" ];
+      "application/ld+json" = [ "code.desktop" ];
+      "application/xml" = [ "code.desktop" ];
+      "text/xml" = [ "code.desktop" ];
+      "application/yaml" = [ "code.desktop" ];
+      "text/yaml" = [ "code.desktop" ];
+      "application/toml" = [ "code.desktop" ];
+      "application/javascript" = [ "code.desktop" ];
+      "text/javascript" = [ "code.desktop" ];
+      "application/x-code-workspace" = [ "code.desktop" ];
       "application/vnd.squashfs" = [ "squashfs-mount.desktop" ];
       "application/x-squashfs" = [ "squashfs-mount.desktop" ];
       "image/jpeg" = [ "org.kde.gwenview.desktop" ];
@@ -258,7 +330,15 @@
       "application/x-xz" = [ "org.kde.ark.desktop" ];
       "application/zstd" = [ "org.kde.ark.desktop" ];
     };
+    associations.added = lib.filterAttrs (
+      _: applications: applications == [ "code.desktop" ]
+    ) config.xdg.mimeApps.defaultApplications;
   };
+
+  # The NixOS module installs the generated source as /etc/xdg/mimeapps.list.
+  # User files must remain writable and take precedence over that fallback.
+  xdg.configFile."mimeapps.list".enable = lib.mkForce false;
+  xdg.dataFile."applications/mimeapps.list".enable = lib.mkForce false;
 
   # ── Yazi (TUI file manager) ───────────────────────────────────────────────
   programs.yazi = {

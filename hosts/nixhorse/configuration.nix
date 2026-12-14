@@ -51,8 +51,8 @@
   nix.settings.auto-optimise-store = true;
 
   # ── Boot ─────────────────────────────────────────────────────────────────
-  # Use latest kernel for Lunar Lake hardware support (audio, NPU, etc.)
-  boot.kernelPackages = pkgs.linuxPackages_latest;
+  # Keep Lunar Lake support on the 6.18 LTS line while investigating hard freezes.
+  boot.kernelPackages = pkgs.linuxPackages_6_18;
   # Default (16) only allows sync; 1 enables all SysRq keys (REISUB) for hang recovery.
   boot.kernel.sysctl."kernel.sysrq" = 1;
   boot.loader.systemd-boot.enable = true;
@@ -116,6 +116,21 @@
             matches = [ { "device.name" = "~alsa_card.*skl_hda_dsp.*"; } ];
             actions.update-props = {
               "device.profile" = "HiFi (HDMI1, HDMI2, HDMI3, Mic1, Mic2, Speaker)";
+            };
+          }
+        ];
+      };
+      # The H340 and the DisplayLink dock tie on priority (1109), so audio
+      # often lands on the dock. Prefer the headset whenever it is plugged in.
+      extraConfig."52-h340-preferred" = {
+        "monitor.alsa.rules" = [
+          {
+            matches = [
+              { "node.name" = "~alsa_(output|input)\\.usb-Logitech_Inc\\._Logi_USB_Headset_H340.*"; }
+            ];
+            actions.update-props = {
+              "priority.session" = 3000;
+              "priority.driver" = 3000;
             };
           }
         ];
@@ -290,6 +305,9 @@
   '';
 
   # ── Portals ──────────────────────────────────────────────────────────────
+  environment.etc."xdg/mimeapps.list".source =
+    config.home-manager.users.dom.xdg.configFile."mimeapps.list".source;
+
   xdg.portal.enable = true;
   xdg.portal.extraPortals = [
     pkgs.xdg-desktop-portal-gtk

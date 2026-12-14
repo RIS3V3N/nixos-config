@@ -39,6 +39,84 @@ This repository contains my declarative Linux workstation setup, including:
     └── gothic_ii_game_wp.jpg
 ```
 
+## File opening in Dolphin
+
+The desktop module supplies system-wide MIME defaults via
+`/etc/xdg/mimeapps.list`, while `~/.config/mimeapps.list` remains writable.
+Dolphin's **Open With → Remember application association** choices override the
+system defaults and survive rebuilds. Existing Home Manager MIME symlinks are
+converted to writable files on the first rebuild; their contents are preserved.
+The KDE application cache is refreshed on activation and login.
+
+Defaults use installed applications' advertised MIME formats, with explicit
+overrides for common files:
+
+- PDFs and web pages: Brave.
+- Images (including AVIF/HEIF where supported): Gwenview.
+- Audio, video and playlists: VLC.
+- Archives and disk images: Ark; SquashFS keeps its custom mount action.
+- Text, source code, JSON, XML, YAML, TOML and CSV: VS Code.
+- Blender projects: Blender; folders: Dolphin.
+
+Apply changes with `rebuild`, then reopen Dolphin. To check a default:
+
+```bash
+xdg-mime query default application/pdf
+gio mime application/pdf
+```
+
+Icons identify file types, not whether an application can open them. Formats
+without a suitable installed application still need a choice. Optional tools
+to consider (not installed automatically):
+
+- `libreoffice`: DOC/DOCX, XLS/XLSX, PPT/PPTX and OpenDocument files; graphical CSV editing.
+- `kdePackages.okular`: a dedicated PDF reader, plus EPUB/DjVu/PostScript support.
+- `gimp`: image editing rather than viewing.
+- `freecad`: STEP/IGES and engineering CAD files; Blender is not a general CAD viewer.
+
+Add selected packages to `home.packages` in `modules/desktop.nix` and their
+package to `xdg.mimeApps.defaultApplicationPackages` to supply associations.
+Explicit `defaultApplications` overrides take priority; remove or change the
+relevant override when switching (for example, PDFs from Brave to Okular).
+Personal remembered choices take priority over both.
+
+## Kernel stability testing
+
+`nixhorse` uses the 6.18 LTS kernel line rather than `linuxPackages_latest`.
+This is a controlled test following hard freezes on 7.1.2, not a confirmed
+kernel-bug diagnosis. Keep browser acceleration, Mesa and firmware unchanged
+during the comparison. The exact patch release follows the pinned `flake.lock`.
+
+Build and install for the next boot without switching the running system:
+
+```bash
+sudo nixos-rebuild boot --flake /home/dom/code/nixos-config#nixhorse
+```
+
+Reboot when convenient, then check `uname -r` reports `6.18.*`. Test the same
+video-call and monitor setup across several sessions; one successful call does
+not establish that the issue is fixed. If needed, select the previous generation
+in the systemd-boot menu to return to the previous kernel.
+
+If another freeze occurs, try `Ctrl+Alt+F3` before forcing power off. SysRq is
+enabled: `Alt+SysRq+w` requests blocked-task traces and `Alt+SysRq+l` requests
+CPU backtraces, if the kernel still responds. After restarting, inspect:
+
+```bash
+journalctl --list-boots
+journalctl -k -b -1 --no-pager
+journalctl -b -1 -n 100 --no-pager
+sudo journalctl -u systemd-pstore -b 0 --no-pager
+```
+
+Firmware BERT records alone do not identify a kernel, GPU, or RAM fault.
+If present, preserve the binary record before another reboot for further
+analysis (`bert.bin` may contain identifying firmware data; review before sharing):
+
+```bash
+(umask 077; sudo cat /sys/firmware/acpi/tables/data/BERT > "$HOME/bert.bin")
+```
+
 ## Setting up a new machine from scratch
 
 ### 1. Install NixOS
@@ -142,6 +220,7 @@ Work repos must live under the corresponding subdirectory so the routing works:
 | GitHub    | `~/code/work/github/`    |
 | Bitbucket | `~/code/work/bitbucket/` |
 | Personal  | `~/code/personal/`       |
+| Codeberg  | `~/code/personal/`       |
 
 ```bash
 mkdir -p ~/.config/git ~/code/work/gitlab ~/code/work/github ~/code/work/bitbucket ~/code/personal
@@ -174,6 +253,17 @@ cat > ~/.config/git/work-github << 'EOF'
     email = dom@company.com
     name  = Dom Lastname
 EOF
+
+# Codeberg — selected by the repo's codeberg.org remote (it shares
+# ~/code/personal with GitHub) and signs with a GPG key instead of SSH.
+# Find the fingerprint with: gpg --list-secret-keys --keyid-format long
+cat > ~/.config/git/codeberg << 'EOF'
+[user]
+    signingKey = <GPG key fingerprint>
+[gpg]
+    format = openpgp
+EOF
+chmod 600 ~/.config/git/codeberg
 ```
 
 Verify the right identity is picked up:
@@ -200,6 +290,9 @@ ssh-keygen -t ed25519 -C "dom@company.com" -f ~/.ssh/id_work_bitbucket
 
 # Work GitHub  (~/code/work/repo)
 ssh-keygen -t ed25519 -C "dom@company.com" -f ~/.ssh/id_work_github
+
+# Personal Codeberg  (~/code/personal/repo)
+ssh-keygen -t ed25519 -C "your@personal.com" -f ~/.ssh/id_codeberg
 ```
 
 Create `~/.ssh/config.local` for site-specific host entries (never committed):
@@ -236,17 +329,25 @@ When cloning repos:
 # Personal GitHub — copy-paste from GitHub UI works directly
 git clone git@github.com:RIS3V3N/repo.git ~/code/personal/repo
 
+# Personal Codeberg — copy-paste from the Codeberg UI works directly
+git clone git@codeberg.org:user/repo.git ~/code/personal/repo
+
 # Work GitLab — copy-paste from GitLab UI works directly
 git clone git@gitlab.com:org/repo.git ~/code/work/repo/repo
 
 # Work Bitbucket — uses the bitbucket-work alias defined in ~/.ssh/config.local
 git clone ssh://git@bitbucket-work/proj/repo.git ~/code/work/bitbucket/repo
 
-# Work GitHub — CANNOT copy-paste (same hostname as personal).
-# Use the wclone helper instead:
-wclone org/repo
-# expands to: git clone git@github-work:org/repo.git ~/code/work/repo
+# Work GitHub — wclone selects the work SSH key, even for a copied URL:
+wclone org/repo                    # .git suffix is optional
+wclone git@github.com:org/repo.git # HTTPS URLs also work
+# expands to: git clone git@github-work:org/repo.git ~/code/work/github/repo
 ```
+
+For a private repository, `ssh -T git@github-work` shows which GitHub account
+the work key authenticates as (GitHub exits with status 1 even on success).
+Ensure that account has access and, if required, its key is authorized for the
+organization's SSO. A bare repository name is insufficient; include its owner.
 
 ### 10. Set up commit signing (one-time per machine)
 

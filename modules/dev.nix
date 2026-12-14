@@ -106,6 +106,16 @@ in
         path = "~/.config/git/work-bitbucket";
         condition = "gitdir:~/code/work/bitbucket/";
       }
+      # Codeberg repos share ~/code/personal with GitHub, so match on the
+      # remote instead of the path. Switches signing to the GPG key.
+      {
+        path = "~/.config/git/codeberg";
+        condition = "hasconfig:remote.*.url:git@codeberg.org:*/**";
+      }
+      {
+        path = "~/.config/git/codeberg";
+        condition = "hasconfig:remote.*.url:ssh://git@codeberg.org/**";
+      }
     ];
     settings = {
       user.name = "dom";
@@ -194,6 +204,13 @@ in
           hostname = "github.com";
           user = "git";
           identityFile = "~/.ssh/id_work_github";
+        };
+
+        # Personal Codeberg — repos live in ~/code/personal
+        "codeberg.org" = noAgent // {
+          hostname = "codeberg.org";
+          user = "git";
+          identityFile = "~/.ssh/id_codeberg";
         };
 
         # Personal GitHub — default for git@github.com:… copy-paste URLs
@@ -331,6 +348,10 @@ in
 
   # SSH refuses to use ~/.ssh/config when it's a symlink into the Nix store
   # (store files are owned by root / world-readable). Copy it to a real file.
+  # Because the copy is a real file, the next generation sees it as foreign and
+  # aborts once ~/.ssh/config.backup exists. It is fully generated (local
+  # entries live in config.hosts/config.local), so let Home Manager replace it.
+  home.file.".ssh/config".force = true;
   home.activation.sshConfigCopy = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     if [ -L "$HOME/.ssh/config" ]; then
       target=$(readlink "$HOME/.ssh/config")

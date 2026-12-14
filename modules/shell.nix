@@ -181,10 +181,28 @@
             }
 
             # Clone a work GitHub repo using the github-work SSH alias.
-            # Usage: wclone org/repo  (clones into ~/code/work/github/<repo>)
+            # Accept a GitHub SSH/HTTPS URL or org/repo, with or without .git.
             wclone() {
+              if [[ $# -ne 1 ]]; then
+                echo "Usage: wclone <org/repo or GitHub URL>" >&2
+                return 2
+              fi
+
               local slug="$1"
-              local dest="$HOME/code/work/github/$(basename "$slug" .git)"
+              case "$slug" in
+                git@github.com:*) slug="''${slug#git@github.com:}" ;;
+                git@github-work:*) slug="''${slug#git@github-work:}" ;;
+                https://github.com/*) slug="''${slug#https://github.com/}" ;;
+              esac
+              slug="''${slug%.git}"
+              if [[ ! "$slug" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ||
+                    "''${slug%%/*}" == "." || "''${slug%%/*}" == ".." ||
+                    "''${slug#*/}" == "." || "''${slug#*/}" == ".." ]]; then
+                echo "wclone: expected a GitHub org/repo or GitHub URL" >&2
+                return 2
+              fi
+
+              local dest="$HOME/code/work/github/''${slug#*/}"
               git clone "git@github-work:''${slug}.git" "$dest"
             }
 
